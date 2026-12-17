@@ -8,8 +8,8 @@ defmodule Uniswap.Contracts.V4.UniversalRouter do
   not fetched by `priv/fetch_abis.sh`); it deliberately omits the newer
   `minHopPriceX36` router fields that are absent from the deployed contract.
 
-  The mainnet address is set as `default_address`; `uni_lp_manager` always passes
-  `to:` explicitly from its per-chain registry.
+  The mainnet address is set as `default_address`; callers pass the per-chain
+  address as `to:`.
   """
 
   import Uniswap.Contracts.Utils

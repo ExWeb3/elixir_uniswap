@@ -9,7 +9,7 @@ defmodule Uniswap.V4.Hooks do
   The four `*_RETURNS_DELTA` flags (bits 3..0) are the ones that let a hook change
   swap/liquidity amounts; a hook with any of them set cannot be simulated exactly.
   The remaining before/after callbacks can only revert, never change amounts, so
-  they are safe to ignore for backtesting.
+  they are safe to ignore when computing a pool's state off-chain.
   """
 
   import Bitwise

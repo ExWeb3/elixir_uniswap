@@ -1,0 +1,19 @@
+# Golden-vector harness against Uniswap v3-core v1.0.0 (Solidity 0.7.6).
+[profile.default]
+src = "test"
+test = "test"
+out = "out"
+cache_path = "cache"
+libs = ["lib"]
+solc_version = "0.7.6"
+optimizer = true
+optimizer_runs = 800
+bytecode_hash = "none"
+evm_version = "istanbul"
+gas_limit = "18446744073709551615"
+memory_limit = 2147483648
+fs_permissions = [{ access = "read-write", path = "./vectors" }]
+remappings = [
+  "v3-core/=lib/v3-core/contracts/",
+  "forge-std/=../v4/lib/v4-core/lib/forge-std/src/",
+]

@@ -7,8 +7,8 @@ defmodule Uniswap.Contracts.V4.PositionManager do
   `nextTokenId`), and the command-driven write entry point
   (`modifyLiquidities`, `multicall`, `permit`) are all available.
 
-  The mainnet address is set as `default_address`; `uni_lp_manager` always passes
-  `to:` explicitly from its per-chain registry.
+  The mainnet address is set as `default_address`; callers pass the per-chain
+  address as `to:`.
   """
 
   import Uniswap.Contracts.Utils
