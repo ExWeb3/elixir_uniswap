@@ -26,8 +26,8 @@ jobs:
 
     strategy:
       matrix:
-        otp: ['25.x', '26.x']
-        elixir: ['1.15', '1.16']
+        otp: ['26.x', '27.x']
+        elixir: ['1.18', '1.19']
 
     steps:
     - uses: actions/checkout@v3

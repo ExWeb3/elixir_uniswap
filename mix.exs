@@ -8,7 +8,7 @@ defmodule Uniswap.MixProject do
     [
       app: :uniswap,
       version: @version,
-      elixir: "~> 1.11",
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       source_url: @source_url,
       name: "Uniswap",
@@ -88,7 +88,7 @@ defmodule Uniswap.MixProject do
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:decimal, "~> 2.1", only: :test},
       {:dialyxir, "~> 1.3", only: [:dev, :test], runtime: false},
-      {:ethers, "~> 0.3"},
+      {:ethers, "~> 1.0"},
       {:ex_doc, ">= 0.0.0", only: :dev, runtime: false},
       {:excoveralls, "~> 0.10", only: :test},
       {:typed_struct, "~> 0.3.0"}
