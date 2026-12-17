@@ -24,6 +24,8 @@ defmodule Uniswap.V4.Planner do
   hookless / static-fee pools.
   """
 
+  alias Uniswap.V4.PoolKey
+
   # --- Action codes (v4-periphery:src/libraries/Actions.sol) ---------------
 
   @increase_liquidity 0x00
@@ -98,7 +100,7 @@ defmodule Uniswap.V4.Planner do
   the payer.
   """
   @spec mint(
-          Uniswap.V4.PoolKey.t(),
+          PoolKey.t(),
           integer(),
           integer(),
           non_neg_integer(),
@@ -249,13 +251,13 @@ defmodule Uniswap.V4.Planner do
       the swap yields less than `amount_out_min`.
   """
   @spec swap_exact_in_single(
-          Uniswap.V4.PoolKey.t(),
+          PoolKey.t(),
           boolean(),
           non_neg_integer(),
           non_neg_integer()
         ) :: plan()
   @spec swap_exact_in_single(
-          Uniswap.V4.PoolKey.t(),
+          PoolKey.t(),
           boolean(),
           non_neg_integer(),
           non_neg_integer(),
@@ -296,13 +298,13 @@ defmodule Uniswap.V4.Planner do
       unlock reverts, as `TAKE_ALL`'s minimum would.
   """
   @spec swap_exact_out_single(
-          Uniswap.V4.PoolKey.t(),
+          PoolKey.t(),
           boolean(),
           non_neg_integer(),
           non_neg_integer()
         ) :: plan()
   @spec swap_exact_out_single(
-          Uniswap.V4.PoolKey.t(),
+          PoolKey.t(),
           boolean(),
           non_neg_integer(),
           non_neg_integer(),
@@ -392,7 +394,7 @@ defmodule Uniswap.V4.Planner do
   # payer overpays via `msg.value` (mint/increase settle up to a maximum), so a
   # trailing `SWEEP` refunds the leftover native to `msg.sender`.
   defp maybe_native_sweep({codes, params}, currency) do
-    if Uniswap.V4.PoolKey.native_currency?(currency) do
+    if PoolKey.native_currency?(currency) do
       {codes ++ [@sweep], params ++ [sweep_params(@native_currency, @msg_sender)]}
     else
       {codes, params}
