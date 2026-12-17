@@ -126,7 +126,7 @@ defmodule Uniswap.V4.PlannerTest do
     end
   end
 
-  describe "swap_exact_in_single/4" do
+  describe "swap_exact_in_single/4,5" do
     test "SWAP_EXACT_IN_SINGLE, SETTLE_ALL(input), TAKE_ALL(output), zero_for_one" do
       {actions, [swap, settle, take]} =
         Planner.swap_exact_in_single(pool_key(), true, 1_000, 950)
@@ -155,9 +155,32 @@ defmodule Uniswap.V4.PlannerTest do
       assert [c1(), 1_000] == decode(settle, [:address, {:uint, 256}])
       assert [c0(), 950] == decode(take, [:address, {:uint, 256}])
     end
+
+    test "recipient: ends with TAKE(output, recipient, OPEN_DELTA) instead of TAKE_ALL" do
+      {actions, [swap, settle, take]} =
+        Planner.swap_exact_in_single(pool_key(), true, 1_000, 950, recipient: @recipient)
+
+      # SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE
+      assert actions == <<0x06, 0x0C, 0x0E>>
+
+      # The swap still carries amountOutMinimum, which V4Router enforces itself.
+      assert [{_pk, true, 1_000, 950, ""}] =
+               decode(swap, [
+                 {:tuple, [@pool_key_type, :bool, {:uint, 128}, {:uint, 128}, :bytes]}
+               ])
+
+      assert [c0(), 1_000] == decode(settle, [:address, {:uint, 256}])
+      # amount 0 = ActionConstants.OPEN_DELTA (take the full credit)
+      assert [c1(), bin(@recipient), 0] == decode(take, [:address, :address, {:uint, 256}])
+    end
+
+    test "an explicit empty opts list keeps the TAKE_ALL encoding" do
+      assert Planner.swap_exact_in_single(pool_key(), true, 1_000, 950, []) ==
+               Planner.swap_exact_in_single(pool_key(), true, 1_000, 950)
+    end
   end
 
-  describe "swap_exact_out_single/4" do
+  describe "swap_exact_out_single/4,5" do
     test "SWAP_EXACT_OUT_SINGLE with input max settled and exact output taken" do
       {actions, [swap, settle, take]} =
         Planner.swap_exact_out_single(pool_key(), true, 1_000, 1_100)
@@ -175,9 +198,28 @@ defmodule Uniswap.V4.PlannerTest do
       assert [c0(), 1_100] == decode(settle, [:address, {:uint, 256}])
       assert [c1(), 1_000] == decode(take, [:address, {:uint, 256}])
     end
+
+    test "recipient: ends with TAKE(output, recipient, amount_out)" do
+      {actions, [swap, settle, take]} =
+        Planner.swap_exact_out_single(pool_key(), false, 1_000, 1_100, recipient: @recipient)
+
+      # SWAP_EXACT_OUT_SINGLE, SETTLE_ALL, TAKE
+      assert actions == <<0x08, 0x0C, 0x0E>>
+
+      assert [{_pk, false, 1_000, 1_100, ""}] =
+               decode(swap, [
+                 {:tuple, [@pool_key_type, :bool, {:uint, 128}, {:uint, 128}, :bytes]}
+               ])
+
+      # one_for_zero: input = currency_1, output = currency_0
+      assert [c1(), 1_100] == decode(settle, [:address, {:uint, 256}])
+      # The exact output amount (not OPEN_DELTA) keeps the exact-out guarantee.
+      assert [c0(), bin(@recipient), 1_000] ==
+               decode(take, [:address, :address, {:uint, 256}])
+    end
   end
 
-  describe "encode_unlock_data/1 and universal_router_execute/2" do
+  describe "encode_unlock_data/1 and universal_router_execute/2,3" do
     test "encode_unlock_data round-trips (bytes actions, bytes[] params)" do
       plan = Planner.mint(pool_key(), -600, 600, 1_000_000, 111, 222, @owner)
       blob = Planner.encode_unlock_data(plan)
@@ -197,6 +239,35 @@ defmodule Uniswap.V4.PlannerTest do
       assert commands == <<0x10>>
       assert inputs == [Planner.encode_unlock_data(plan)]
       assert deadline == 1_234
+    end
+
+    test "refund_native: false is the plain V4_SWAP encoding" do
+      plan = Planner.swap_exact_in_single(pool_key(), true, 1_000, 950)
+
+      assert Planner.universal_router_execute(plan, 1_234, refund_native: false) ==
+               Planner.universal_router_execute(plan, 1_234)
+    end
+
+    test "refund_native: true appends a SWEEP of native ETH to MSG_SENDER" do
+      {:ok, native_pk} = PoolKey.new(PoolKey.native_currency(), @usdc, 3000, 60)
+      plan = Planner.swap_exact_out_single(native_pk, true, 1_000, 1_100)
+
+      {commands, [swap_input, sweep_input], deadline} =
+        Planner.universal_router_execute(plan, 1_234, refund_native: true)
+
+      # V4_SWAP, SWEEP (Commands.SWEEP = 0x04)
+      assert commands == <<0x10, 0x04>>
+      assert swap_input == Planner.encode_unlock_data(plan)
+      assert deadline == 1_234
+
+      # abi.encode(address token, address recipient, uint256 amountMin):
+      # Constants.ETH = address(0), ActionConstants.MSG_SENDER = address(1)
+      assert [token, recipient, amount_min] =
+               decode(sweep_input, [:address, :address, {:uint, 256}])
+
+      assert token == bin(PoolKey.native_currency())
+      assert recipient == bin("0x0000000000000000000000000000000000000001")
+      assert amount_min == 0
     end
   end
 end

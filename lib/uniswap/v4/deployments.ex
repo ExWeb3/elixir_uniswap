@@ -13,6 +13,9 @@ defmodule Uniswap.V4.Deployments do
   Consumers that need to override addresses (anvil forks, testnets) should layer
   their own per-chain registry on top and fall back to this table — see
   `UniLpManager.EvmOperator.contract_address/2`.
+
+  `deploy_block/2` gives the block each contract was deployed at, for bounding
+  event-log scans (e.g. posm `Transfer` logs) to the contract's lifetime.
   """
 
   @typedoc "A V4 contract this table can resolve."
@@ -94,6 +97,50 @@ defmodule Uniswap.V4.Deployments do
     with {:ok, chain} <- Map.fetch(@deployments, chain_id),
          {:ok, raw} <- Map.fetch(chain, contract) do
       {:ok, Ethers.Utils.to_checksum_address(raw)}
+    else
+      :error -> {:error, :not_deployed}
+    end
+  end
+
+  # chain_id => %{contract => first block at which the contract has code}.
+  #
+  # Found by binary-searching `eth_getCode(address, block)` against public archive
+  # RPCs (2026-12), then confirming code is absent at N-1 and present at N. A
+  # node that prunes old state can answer "0x" instead of an error, so each N-1
+  # check also confirmed the node serves that state: Permit2 (deployed long
+  # before V4) has code at N-1. Every value was cross-checked on a second
+  # provider (drpc, blastapi, meowrpc, mainnet.optimism.io, onfinality), except
+  # Polygon, which only drpc could serve.
+  @deploy_blocks %{
+    1 => %{position_manager: 21_689_089},
+    42_161 => %{position_manager: 297_842_893},
+    8453 => %{position_manager: 25_350_993},
+    10 => %{position_manager: 130_947_681},
+    137 => %{position_manager: 66_980_394}
+  }
+
+  @doc """
+  Resolves the block at which V4 `contract` was deployed on `chain_id`: the first
+  block at which its address has code.
+
+  No event of the contract can precede this block, so it is an exact lower bound
+  for log scans. Only `:position_manager` is recorded today; any other contract,
+  or a chain outside the table, returns `{:error, :not_deployed}`.
+
+  ## Examples
+
+      iex> Uniswap.V4.Deployments.deploy_block(1, :position_manager)
+      {:ok, 21_689_089}
+
+      iex> Uniswap.V4.Deployments.deploy_block(999, :position_manager)
+      {:error, :not_deployed}
+  """
+  @spec deploy_block(non_neg_integer(), contract()) ::
+          {:ok, non_neg_integer()} | {:error, :not_deployed}
+  def deploy_block(chain_id, contract) do
+    with {:ok, chain} <- Map.fetch(@deploy_blocks, chain_id),
+         {:ok, block} <- Map.fetch(chain, contract) do
+      {:ok, block}
     else
       :error -> {:error, :not_deployed}
     end

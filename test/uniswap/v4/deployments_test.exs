@@ -59,6 +59,31 @@ defmodule Uniswap.V4.DeploymentsTest do
     end
   end
 
+  describe "deploy_block/2" do
+    test "returns the verified posm deploy block for every supported chain" do
+      assert {:ok, 21_689_089} = Deployments.deploy_block(1, :position_manager)
+      assert {:ok, 297_842_893} = Deployments.deploy_block(42_161, :position_manager)
+      assert {:ok, 25_350_993} = Deployments.deploy_block(8453, :position_manager)
+      assert {:ok, 130_947_681} = Deployments.deploy_block(10, :position_manager)
+      assert {:ok, 66_980_394} = Deployments.deploy_block(137, :position_manager)
+    end
+
+    test "covers the posm on every chain in the address table" do
+      for chain_id <- Deployments.supported_chain_ids() do
+        assert {:ok, block} = Deployments.deploy_block(chain_id, :position_manager)
+        assert is_integer(block) and block > 0
+      end
+    end
+
+    test "returns :not_deployed for an unknown chain" do
+      assert {:error, :not_deployed} = Deployments.deploy_block(999, :position_manager)
+    end
+
+    test "returns :not_deployed for a contract without a recorded block" do
+      assert {:error, :not_deployed} = Deployments.deploy_block(1, :pool_manager)
+    end
+  end
+
   describe "supported_chain_ids/0" do
     test "includes the mainnet and the major L2s" do
       ids = Deployments.supported_chain_ids()

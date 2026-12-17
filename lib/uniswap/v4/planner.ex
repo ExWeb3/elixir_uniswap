@@ -34,6 +34,7 @@ defmodule Uniswap.V4.Planner do
   @swap_exact_out_single 0x08
   @settle_all 0x0C
   @settle_pair 0x0D
+  @take 0x0E
   @take_all 0x0F
   @take_pair 0x11
   @close_currency 0x12
@@ -41,13 +42,22 @@ defmodule Uniswap.V4.Planner do
 
   # ActionConstants.MSG_SENDER — the sentinel recipient that resolves to the
   # transaction's `msg.sender` (used to refund overpaid native ETH via SWEEP).
+  # The Universal Router's `Dispatcher.map/1` resolves the same sentinel.
   @msg_sender "0x0000000000000000000000000000000000000001"
   @native_currency "0x0000000000000000000000000000000000000000"
 
-  # Universal Router command byte for a V4 swap (Commands.V4_SWAP). The deployed
-  # Universal Router uses the low 6 bits of a command byte for the command id;
-  # `V4_SWAP = 0x10`.
+  # ActionConstants.OPEN_DELTA — a `TAKE` amount of 0 takes the full open credit.
+  @open_delta 0
+
+  # Universal Router command bytes (universal-router@2.0.0
+  # `contracts/libraries/Commands.sol`, the release deployed as
+  # `UniversalRouterV2`). The router uses the low 6 bits of a command byte for
+  # the command id.
   @v4_swap_command 0x10
+  @ur_sweep_command 0x04
+
+  # Universal Router `Constants.ETH` — the SWEEP token sentinel for native ETH.
+  @ur_eth "0x0000000000000000000000000000000000000000"
 
   @empty_hook_data ""
 
@@ -59,6 +69,23 @@ defmodule Uniswap.V4.Planner do
 
   @typedoc "A built plan: the packed action bytes and the per-action abi params."
   @type plan :: {actions :: binary(), params :: [binary(), ...]}
+
+  @typedoc """
+  Options for the single-hop swap planners.
+
+    * `:recipient` — hex address to pay the swap output to. When omitted, the
+      output goes to the transaction's `msg.sender` via `TAKE_ALL`.
+  """
+  @type swap_opts :: [recipient: String.t()]
+
+  @typedoc """
+  Options for `universal_router_execute/3`.
+
+    * `:refund_native` — when `true`, appends a Universal Router `SWEEP` of
+      native ETH to `msg.sender` after `V4_SWAP`. Set it whenever the swap input
+      is native ETH paid via `msg.value`. Defaults to `false`.
+  """
+  @type execute_opts :: [refund_native: boolean()]
 
   # === Liquidity actions ====================================================
 
@@ -207,11 +234,19 @@ defmodule Uniswap.V4.Planner do
 
   @doc """
   Plans an exact-input single-hop swap: `SWAP_EXACT_IN_SINGLE`, `SETTLE_ALL`
-  (input), `TAKE_ALL` (output).
+  (input), then a take of the output.
 
   `zero_for_one` selects the direction (`true` = `currency_0` → `currency_1`).
   The input currency is settled up to `amount_in`; the output currency must
   yield at least `amount_out_min`.
+
+  The output take depends on `opts` (see `t:swap_opts/0`):
+
+    * no `:recipient` — `TAKE_ALL(output, amount_out_min)` pays `msg.sender`;
+    * `recipient: address` — `TAKE(output, recipient, OPEN_DELTA)` pays the
+      full output to `recipient`. The minimum is still enforced:
+      `V4Router._swapExactInputSingle` reverts with `V4TooLittleReceived` when
+      the swap yields less than `amount_out_min`.
   """
   @spec swap_exact_in_single(
           Uniswap.V4.PoolKey.t(),
@@ -219,7 +254,14 @@ defmodule Uniswap.V4.Planner do
           non_neg_integer(),
           non_neg_integer()
         ) :: plan()
-  def swap_exact_in_single(pool_key, zero_for_one, amount_in, amount_out_min) do
+  @spec swap_exact_in_single(
+          Uniswap.V4.PoolKey.t(),
+          boolean(),
+          non_neg_integer(),
+          non_neg_integer(),
+          swap_opts()
+        ) :: plan()
+  def swap_exact_in_single(pool_key, zero_for_one, amount_in, amount_out_min, opts \\ []) do
     {input_currency, output_currency} = swap_currencies(pool_key, zero_for_one)
 
     swap_params =
@@ -228,20 +270,30 @@ defmodule Uniswap.V4.Planner do
         [{pool_key_data(pool_key), zero_for_one, amount_in, amount_out_min, @empty_hook_data}]
       )
 
-    {pack([@swap_exact_in_single, @settle_all, @take_all]),
-     [
-       swap_params,
-       settle_all_params(input_currency, amount_in),
-       take_all_params(output_currency, amount_out_min)
-     ]}
+    {take_code, take_param} =
+      case Keyword.get(opts, :recipient) do
+        nil -> {@take_all, take_all_params(output_currency, amount_out_min)}
+        recipient -> {@take, take_params(output_currency, recipient, @open_delta)}
+      end
+
+    {pack([@swap_exact_in_single, @settle_all, take_code]),
+     [swap_params, settle_all_params(input_currency, amount_in), take_param]}
   end
 
   @doc """
   Plans an exact-output single-hop swap: `SWAP_EXACT_OUT_SINGLE`, `SETTLE_ALL`
-  (input), `TAKE_ALL` (output).
+  (input), then a take of the output.
 
   `zero_for_one` selects the direction. At most `amount_in_max` of the input
   currency is settled; exactly `amount_out` of the output currency is taken.
+
+  The output take depends on `opts` (see `t:swap_opts/0`):
+
+    * no `:recipient` — `TAKE_ALL(output, amount_out)` pays `msg.sender`;
+    * `recipient: address` — `TAKE(output, recipient, amount_out)` pays
+      `recipient`. The explicit amount (not `OPEN_DELTA`) keeps the
+      exact-output guarantee: a partial fill leaves an unpaid debt and the
+      unlock reverts, as `TAKE_ALL`'s minimum would.
   """
   @spec swap_exact_out_single(
           Uniswap.V4.PoolKey.t(),
@@ -249,7 +301,14 @@ defmodule Uniswap.V4.Planner do
           non_neg_integer(),
           non_neg_integer()
         ) :: plan()
-  def swap_exact_out_single(pool_key, zero_for_one, amount_out, amount_in_max) do
+  @spec swap_exact_out_single(
+          Uniswap.V4.PoolKey.t(),
+          boolean(),
+          non_neg_integer(),
+          non_neg_integer(),
+          swap_opts()
+        ) :: plan()
+  def swap_exact_out_single(pool_key, zero_for_one, amount_out, amount_in_max, opts \\ []) do
     {input_currency, output_currency} = swap_currencies(pool_key, zero_for_one)
 
     swap_params =
@@ -258,12 +317,14 @@ defmodule Uniswap.V4.Planner do
         [{pool_key_data(pool_key), zero_for_one, amount_out, amount_in_max, @empty_hook_data}]
       )
 
-    {pack([@swap_exact_out_single, @settle_all, @take_all]),
-     [
-       swap_params,
-       settle_all_params(input_currency, amount_in_max),
-       take_all_params(output_currency, amount_out)
-     ]}
+    {take_code, take_param} =
+      case Keyword.get(opts, :recipient) do
+        nil -> {@take_all, take_all_params(output_currency, amount_out)}
+        recipient -> {@take, take_params(output_currency, recipient, amount_out)}
+      end
+
+    {pack([@swap_exact_out_single, @settle_all, take_code]),
+     [swap_params, settle_all_params(input_currency, amount_in_max), take_param]}
   end
 
   # === Finishers ============================================================
@@ -291,14 +352,35 @@ defmodule Uniswap.V4.Planner do
   submitting a single swap `plan`:
   `{<<0x10>>, [encode_unlock_data(plan)], deadline}`.
 
+  With `refund_native: true` (see `t:execute_opts/0`) a `SWEEP` command
+  (`0x04`) follows `V4_SWAP`:
+  `{<<0x10, 0x04>>, [encode_unlock_data(plan), sweep_input], deadline}`, where
+  `sweep_input = abi.encode(address(0), MSG_SENDER, 0)`, i.e. send the router's
+  whole native-ETH balance back to `msg.sender`. Pass it when the swap input is
+  native ETH: the caller sends `msg.value` up to the input maximum, but
+  `SETTLE_ALL` pays only the actual input, so without the sweep the rest stays in
+  the router for anyone to take. For an exact-input swap it sweeps 0, which is
+  harmless.
+
   Returns the argument 3-tuple; the caller passes it to the
   `Uniswap.Contracts.V4.UniversalRouter.execute/3` binding with an explicit
   per-chain `to:` address.
   """
   @spec universal_router_execute(plan(), non_neg_integer()) ::
           {binary(), [binary(), ...], non_neg_integer()}
-  def universal_router_execute(plan, deadline) do
-    {v4_swap_command(), [encode_unlock_data(plan)], deadline}
+  @spec universal_router_execute(plan(), non_neg_integer(), execute_opts()) ::
+          {binary(), [binary(), ...], non_neg_integer()}
+  def universal_router_execute(plan, deadline, opts \\ []) do
+    swap = {@v4_swap_command, encode_unlock_data(plan)}
+
+    commands =
+      if Keyword.get(opts, :refund_native, false) do
+        [swap, {@ur_sweep_command, ur_sweep_input(@ur_eth, @msg_sender, 0)}]
+      else
+        [swap]
+      end
+
+    {pack(Enum.map(commands, &elem(&1, 0))), Enum.map(commands, &elem(&1, 1)), deadline}
   end
 
   # === Helpers ==============================================================
@@ -344,6 +426,17 @@ defmodule Uniswap.V4.Planner do
 
   defp take_all_params(currency, min_amount) do
     encode([:address, {:uint, 256}], [addr(currency), min_amount])
+  end
+
+  # `TAKE` params: `(Currency currency, address recipient, uint256 amount)`.
+  defp take_params(currency, recipient, amount) do
+    encode([:address, :address, {:uint, 256}], [addr(currency), addr(recipient), amount])
+  end
+
+  # Universal Router `SWEEP` input: `abi.encode(address token, address recipient,
+  # uint256 amountMin)` (Dispatcher reads the three words in that order).
+  defp ur_sweep_input(token, recipient, amount_min) do
+    encode([:address, :address, {:uint, 256}], [addr(token), addr(recipient), amount_min])
   end
 
   defp pool_key_data(pool_key) do
