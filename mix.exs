@@ -86,7 +86,7 @@ defmodule Uniswap.MixProject do
   defp deps do
     [
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
-      {:decimal, "~> 2.1", only: :test},
+      {:decimal, "~> 3.2", only: :test},
       {:dialyxir, "~> 1.3", only: [:dev, :test], runtime: false},
       {:ethers, "~> 1.0"},
       {:ex_doc, ">= 0.0.0", only: :dev, runtime: false},

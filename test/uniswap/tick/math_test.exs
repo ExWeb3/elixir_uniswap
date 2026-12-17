@@ -70,7 +70,15 @@ defmodule Uniswap.Tick.MathTest do
     pow(Decimal.from_float(Tick.Math.tick_base()), tick)
     |> Decimal.sqrt()
     |> Decimal.mult(1 <<< 96)
+    |> round_to_integer()
     |> Decimal.to_integer()
+  end
+
+  # Decimal 3 keeps 34 significant digits, so the reference value can carry a
+  # fraction that `Decimal.to_integer/1` refuses to drop. Values wider than the
+  # precision are already integral, and `Decimal.round/2` would reject them.
+  defp round_to_integer(decimal) do
+    if Decimal.integer?(decimal), do: decimal, else: Decimal.round(decimal, 0)
   end
 
   defp(pow(n, p, acc \\ Decimal.new(1)))
