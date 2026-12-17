@@ -14,6 +14,46 @@ defmodule Uniswap.Tick.Math do
 
   @tick_base 1.0001
 
+  # Constants of `TickMath.getTickAtSqrtRatio` (Uniswap v3-core
+  # contracts/libraries/TickMath.sol, `getTickAtSqrtPrice` in v4-core).
+
+  # `sqrtPriceX96 << 32` turns the Q64.96 sqrt price into a Q128.128 ratio.
+  @q96_to_q128_shift 32
+  # Fractional bits of the Q128.128 ratio and of the Q22.128 log_sqrt10001.
+  @q128_fraction_bits 128
+  # `r` is the ratio normalized to a Q1.127 number in [1, 2).
+  @q127_fraction_bits 127
+  # Bit index of 2.0 in a Q1.127 number: set when the squared `r` is >= 2.
+  @q127_two_bit 128
+  # `log_2` is a signed Q64.64 number.
+  @log_2_fraction_bits 64
+  # The 14 squaring iterations set the fraction bits 63 down to 50.
+  @log_2_fraction_bit_range 63..50//-1
+  # Multiplier from log_2 (Q64.64) to log_sqrt(1.0001) (Q22.128).
+  @log_sqrt10001_factor 255_738_958_999_603_826_347_141
+  # Ceiling of the maximum error when approximating log_sqrt10001(x).
+  @tick_low_error_bound 3_402_992_956_809_132_418_596_140_100_660_247_210
+  # Minimum error when approximating log_sqrt10001(x) for sqrt prices in
+  # (2^-64, 2^64). MIN_SQRT_RATIO is above 2^-64.
+  @tick_hi_error_bound 291_339_464_771_989_622_907_027_621_153_398_088_495
+
+  # The most significant bit binary search: `f := shl(power, gt(r, threshold))`.
+  @msb_steps [
+    {7, 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF},
+    {6, 0xFFFFFFFFFFFFFFFF},
+    {5, 0xFFFFFFFF},
+    {4, 0xFFFF},
+    {3, 0xFF},
+    {2, 0xF},
+    {1, 0x3},
+    {0, 0x1}
+  ]
+
+  # Solidity's int24(int256) conversion keeps the low 24 bits, two's complement.
+  @int24_mask 0xFFFFFF
+  @int24_sign_bit 0x800000
+  @int24_modulus 0x1000000
+
   @doc """
   Calculates sqrt(1.0001^tick) * 2^96
   """
@@ -71,25 +111,65 @@ defmodule Uniswap.Tick.Math do
   end
 
   @doc """
-  Calculates reverse of `sqrt_ratio_at_tick/1`.
+  Calculates the greatest tick such that `sqrt_ratio_at_tick(tick) <= sqrt_ratio`.
 
-  *IMPORTANT*: This function is not precision safe and is using floating point calculation. Do not use in prod!
+  This is the reverse of `sqrt_ratio_at_tick/1`: an exact integer port of
+  `TickMath.getTickAtSqrtRatio` (v3-core; `getTickAtSqrtPrice` in v4-core), so
+  it floors like the protocol does, also for negative ticks.
+
+  `sqrt_ratio` is a Q64.96 sqrt price. It must be an integer with
+  `#{@min_sqrt_ratio} <= sqrt_ratio < #{@max_sqrt_ratio}`; the upper bound is
+  exclusive because a pool price can never reach the price at the max tick.
+  Other input returns `{:error, :invalid_sqrt_ratio}`.
+
+  ## Examples
+
+      iex> Uniswap.Tick.Math.tick_at_sqrt_ratio(79_228_162_514_264_337_593_543_950_336)
+      {:ok, 0}
+
+      iex> Uniswap.Tick.Math.tick_at_sqrt_ratio(79_228_162_514_264_337_593_543)
+      {:ok, -276_325}
   """
-  def tick_at_sqrt_ratio(sqrt_ratio) do
-    if sqrt_ratio >= @min_sqrt_ratio and sqrt_ratio <= @max_sqrt_ratio do
-      ratio = (sqrt_ratio / 2 ** 96) ** 2
-      tick = :math.log(ratio) / :math.log(@tick_base)
+  @spec tick_at_sqrt_ratio(non_neg_integer()) :: {:ok, integer()} | {:error, :invalid_sqrt_ratio}
+  def tick_at_sqrt_ratio(sqrt_ratio)
+      when is_integer(sqrt_ratio) and sqrt_ratio >= @min_sqrt_ratio and
+             sqrt_ratio < @max_sqrt_ratio do
+    ratio = sqrt_ratio <<< @q96_to_q128_shift
+    msb = most_significant_bit(ratio)
 
-      {:ok, trunc(tick)}
-    else
-      {:error, :invalid_sqrt_ratio}
+    # Solidity: `if (msb >= 128) r = ratio >> (msb - 127); else r = ratio << (127 - msb);`
+    r =
+      if msb > @q127_fraction_bits,
+        do: ratio >>> (msb - @q127_fraction_bits),
+        else: ratio <<< (@q127_fraction_bits - msb)
+
+    # int256 in Solidity: negative for prices below 1. Elixir's `|||`, `>>>`
+    # and `&&&` treat negative integers as two's complement, and `>>>` is an
+    # arithmetic shift that floors, like Solidity's signed `>>` (`sar`).
+    log_2 = (msb - @q128_fraction_bits) <<< @log_2_fraction_bits
+    {log_2, _r} = Enum.reduce(@log_2_fraction_bit_range, {log_2, r}, &log_2_step/2)
+
+    log_sqrt10001 = log_2 * @log_sqrt10001_factor
+
+    tick_low = int24((log_sqrt10001 - @tick_low_error_bound) >>> @q128_fraction_bits)
+    tick_hi = int24((log_sqrt10001 + @tick_hi_error_bound) >>> @q128_fraction_bits)
+
+    # `tick_hi` never exceeds the max tick here; if it did, the raise mirrors
+    # Solidity's `getSqrtRatioAtTick` revert.
+    cond do
+      tick_low == tick_hi -> {:ok, tick_low}
+      sqrt_ratio_at_tick!(tick_hi) <= sqrt_ratio -> {:ok, tick_hi}
+      true -> {:ok, tick_low}
     end
   end
 
+  def tick_at_sqrt_ratio(_sqrt_ratio), do: {:error, :invalid_sqrt_ratio}
+
   @doc "Same as `tick_at_sqrt_ratio/1` but raises on errors"
-  def tick_at_sqrt_ratio!(tick) do
-    case tick_at_sqrt_ratio(tick) do
-      {:ok, sqrt_price_x96} -> sqrt_price_x96
+  @spec tick_at_sqrt_ratio!(non_neg_integer()) :: integer()
+  def tick_at_sqrt_ratio!(sqrt_ratio) do
+    case tick_at_sqrt_ratio(sqrt_ratio) do
+      {:ok, tick} -> tick
       {:error, :invalid_sqrt_ratio} -> raise ArgumentError, "Invalid Ratio"
     end
   end
@@ -200,5 +280,31 @@ defmodule Uniswap.Tick.Math do
     else
       ratio
     end
+  end
+
+  # BitMath.mostSignificantBit as v3-core's getTickAtSqrtRatio inlines it:
+  # `f := shl(power, gt(r, threshold)); msb := or(msb, f); r := shr(f, r)`.
+  defp most_significant_bit(x) do
+    {msb, _r} =
+      Enum.reduce(@msb_steps, {0, x}, fn {power, threshold}, {msb, r} ->
+        f = if r > threshold, do: 1 <<< power, else: 0
+        {msb ||| f, r >>> f}
+      end)
+
+    msb
+  end
+
+  # One squaring iteration: `r := shr(127, mul(r, r)); f := shr(128, r);
+  # log_2 := or(log_2, shl(bit, f)); r := shr(f, r)`. `r` stays below 2^128, so
+  # `r * r` fits in the 256-bit word as it does on chain.
+  defp log_2_step(bit, {log_2, r}) do
+    r = (r * r) >>> @q127_fraction_bits
+    f = r >>> @q127_two_bit
+    {log_2 ||| f <<< bit, r >>> f}
+  end
+
+  defp int24(value) do
+    low = value &&& @int24_mask
+    if low >= @int24_sign_bit, do: low - @int24_modulus, else: low
   end
 end
