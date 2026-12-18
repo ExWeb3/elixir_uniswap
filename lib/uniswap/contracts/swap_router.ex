@@ -1,6 +1,10 @@
 defmodule Uniswap.Contracts.SwapRouter do
   @moduledoc """
-  Uniswap's Swap Router V2
+  Uniswap V3 `SwapRouter`: v3-periphery's original swap router.
+
+  The Universal Router supersedes it for new integrations (see
+  `Uniswap.V3.Deployments`); it remains deployed and callable. Its Ethereum
+  mainnet address is set as `default_address`.
   """
   import Uniswap.Contracts.Utils
 

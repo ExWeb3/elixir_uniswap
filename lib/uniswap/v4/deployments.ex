@@ -2,17 +2,22 @@ defmodule Uniswap.V4.Deployments do
   @moduledoc """
   Canonical Uniswap V4 contract deployment addresses, per chain.
 
-  Sourced from the official deployments page
-  (https://developers.uniswap.org/contracts/v4/deployments), captured 2026-07.
-  Every V4 address differs per chain (except Permit2, which is the same on every
-  chain).
+  Sourced from Uniswap's official V4 deployments page and its deployments feed,
+  captured 2026-12. Every V4 address differs per chain (except Permit2, which is
+  the same on every chain).
+
+    * `:quoter` is the `V4Quoter` Uniswap lists today; the first V4 quoter
+      deployments are no longer listed.
+    * `:universal_router` is Universal Router 2.1.2, the version Uniswap directs
+      integrators to. Its swap inputs carry the per-hop `minHopPriceX36` limits
+      that `Uniswap.V4.Planner` encodes; Universal Router 2.0 lives at other
+      addresses and decodes a different layout.
 
   Addresses are stored raw and returned EIP-55 checksummed via
   `Ethers.Utils.to_checksum_address/1`.
 
-  Consumers that need to override addresses (anvil forks, testnets) should layer
-  their own per-chain registry on top and fall back to this table — see
-  `UniLpManager.EvmOperator.contract_address/2`.
+  Callers that need other addresses (a local fork, a testnet) can layer their
+  own table over this one.
 
   `deploy_block/2` gives the block each contract was deployed at, for bounding
   event-log scans (e.g. posm `Transfer` logs) to the contract's lifetime.
@@ -36,8 +41,8 @@ defmodule Uniswap.V4.Deployments do
       pool_manager: "0x000000000004444c5dc75cb358380d2e3de08a90",
       position_manager: "0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e",
       state_view: "0x7ffe42c4a5deea5b0fec41c94c136cf115597227",
-      quoter: "0x52f0e24d1c21c8a0cb1e5a5dd6198556bd9e1203",
-      universal_router: "0x66a9893cc07d91d95644aedd05d03f95e1dba8af",
+      quoter: "0x99bd42b2b22e531f283b7f8a86dff631eb16a9d1",
+      universal_router: "0x23617e59a5925b2a4bf75d73ff6711cd0b29de85",
       permit2: @permit2
     },
     # Arbitrum One
@@ -45,8 +50,8 @@ defmodule Uniswap.V4.Deployments do
       pool_manager: "0x360e68faccca8ca495c1b759fd9eee466db9fb32",
       position_manager: "0xd88f38f930b7952f2db2432cb002e7abbf3dd869",
       state_view: "0x76fd297e2d437cd7f76d50f01afe6160f86e9990",
-      quoter: "0x3972c00f7ed4885e145823eb7c655375d275a1c5",
-      universal_router: "0xa51afafe0263b40edaef0df8781ea9aa03e381a3",
+      quoter: "0x8928074ca1b241d8ec02815881c1af11e8bc5219",
+      universal_router: "0x2d01411773c8c24805306e89a41f7855c3c4fe65",
       permit2: @permit2
     },
     # Base
@@ -54,8 +59,8 @@ defmodule Uniswap.V4.Deployments do
       pool_manager: "0x498581ff718922c3f8e6a244956af099b2652b2b",
       position_manager: "0x7c5f5a4bbd8fd63184577525326123b519429bdc",
       state_view: "0xa3c0c9b65bad0b08107aa264b0f3db444b867a71",
-      quoter: "0x0d5e0f971ed27fbff6c2837bf31316121532048d",
-      universal_router: "0x6ff5693b99212da76ad316178a184ab56d299b43",
+      quoter: "0xe1a6c5803e3c44368b171bd680c7d32dfc92ca47",
+      universal_router: "0xd6145b2d3f379919e8cdeda7b97e37c4b2ca9c40",
       permit2: @permit2
     },
     # OP Mainnet
@@ -63,8 +68,8 @@ defmodule Uniswap.V4.Deployments do
       pool_manager: "0x9a13f98cb987694c9f086b1f5eb990eea8264ec3",
       position_manager: "0x3c3ea4b57a46241e54610e5f022e5c45859a1017",
       state_view: "0xc18a3169788f4f75a170290584eca6395c75ecdb",
-      quoter: "0x1f3131a13296fb91c90870043742c3cdbff1a8d7",
-      universal_router: "0x851116d9223fabed8e56c0e6b8ad0c31d98b3507",
+      quoter: "0xd673f731edfe5aaf1bda7fd43d13bbb5150b87ca",
+      universal_router: "0xc09255d86db563cbc11c2fcf4a0c512e160111b4",
       permit2: @permit2
     },
     # Polygon
@@ -72,8 +77,8 @@ defmodule Uniswap.V4.Deployments do
       pool_manager: "0x67366782805870060151383f4bbff9dab53e5cd6",
       position_manager: "0x1ec2ebf4f37e7363fdfe3551602425af0b3ceef9",
       state_view: "0x5ea1bd7974c8a611cbab0bdcafcb1d9cc9b3ba5a",
-      quoter: "0xb3d5c3dfc3a7aebff71895a7191796bffc2c81b9",
-      universal_router: "0x1095692a6237d83c6a72f3f5efedb9a670c49223",
+      quoter: "0x31ab0dea31fc0ad5a54f03cd59c896ecd067447b",
+      universal_router: "0xdc264714f68d84cf29bc605589405e78bdbe7c9f",
       permit2: @permit2
     }
   }

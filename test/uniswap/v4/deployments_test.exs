@@ -15,14 +15,29 @@ defmodule Uniswap.V4.DeploymentsTest do
       assert {:ok, "0x7fFE42C4a5DEeA5b0feC41C94C136Cf115597227"} =
                Deployments.address(1, :state_view)
 
-      assert {:ok, "0x52F0E24D1c21C8A0cB1e5a5dD6198556BD9E1203"} =
+      assert {:ok, "0x99bd42B2B22e531f283b7F8a86dFf631EB16A9D1"} =
                Deployments.address(1, :quoter)
 
-      assert {:ok, "0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af"} =
+      assert {:ok, "0x23617e59A5925b2A4Bf75d73ff6711cD0b29De85"} =
                Deployments.address(1, :universal_router)
 
       assert {:ok, "0x000000000022D473030F116dDEE9F6B43aC78BA3"} =
                Deployments.address(1, :permit2)
+    end
+
+    test "the bindings' default addresses are the Ethereum mainnet deployments" do
+      bindings = [
+        pool_manager: Uniswap.Contracts.V4.PoolManager,
+        position_manager: Uniswap.Contracts.V4.PositionManager,
+        state_view: Uniswap.Contracts.V4.StateView,
+        quoter: Uniswap.Contracts.V4.Quoter,
+        universal_router: Uniswap.Contracts.V4.UniversalRouter,
+        permit2: Uniswap.Contracts.V4.Permit2
+      ]
+
+      for {contract, binding} <- bindings do
+        assert {:ok, binding.__default_address__()} == Deployments.address(1, contract)
+      end
     end
 
     test "Permit2 is the same address on every supported chain" do
