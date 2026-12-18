@@ -20,7 +20,7 @@ defmodule Uniswap.V3.DeploymentsTest do
       assert {:ok, "0x61fFE014bA17989E743c5F6cB21bF9697530B21e"} =
                Deployments.address(1, :quoter)
 
-      assert {:ok, "0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af"} =
+      assert {:ok, "0x23617e59A5925b2A4Bf75d73ff6711cD0b29De85"} =
                Deployments.address(1, :universal_router)
 
       assert {:ok, "0x000000000022D473030F116dDEE9F6B43aC78BA3"} =

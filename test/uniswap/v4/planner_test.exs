@@ -1,5 +1,6 @@
 defmodule Uniswap.V4.PlannerTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
+  doctest Uniswap.V4.Planner
 
   alias Uniswap.V4.Planner
   alias Uniswap.V4.PoolKey
@@ -10,6 +11,18 @@ defmodule Uniswap.V4.PlannerTest do
   @recipient "0x2222222222222222222222222222222222222222"
 
   @pool_key_type {:tuple, [:address, :address, {:uint, 24}, {:int, 24}, :address]}
+
+  # v4-periphery 545a5d2 (pinned by universal-router 2.1.2) `IV4Router`:
+  # ExactInputSingleParams {PoolKey poolKey; bool zeroForOne; uint128 amountIn;
+  # uint128 amountOutMinimum; uint256 minHopPriceX36; bytes hookData;} and
+  # ExactOutputSingleParams {...; uint128 amountOut; uint128 amountInMaximum;
+  # uint256 minHopPriceX36; bytes hookData;}.
+  @swap_single_type {:tuple,
+                     [@pool_key_type, :bool, {:uint, 128}, {:uint, 128}, {:uint, 256}, :bytes]}
+
+  # universal-router 2.1.2 `Dispatcher`, V3_SWAP_EXACT_IN / V3_SWAP_EXACT_OUT:
+  # abi.decode(inputs, (address, uint256, uint256, bytes, bool, uint256[])).
+  @v3_swap_types [:address, {:uint, 256}, {:uint, 256}, :bytes, :bool, {:array, {:uint, 256}}]
 
   defp pool_key do
     {:ok, pk} = PoolKey.new(@usdc, @weth, 3000, 60)
@@ -23,6 +36,11 @@ defmodule Uniswap.V4.PlannerTest do
   defp bin(hex), do: Ethers.Utils.hex_decode!(hex)
 
   defp decode(binary, types), do: ABI.TypeDecoder.decode(binary, types)
+
+  @msg_sender "0x0000000000000000000000000000000000000001"
+
+  defp word(value), do: <<value::unsigned-256>>
+  defp address_word(address), do: <<0::96, bin(address)::binary>>
 
   describe "mint/7" do
     test "actions are MINT_POSITION then SETTLE_PAIR" do
@@ -133,10 +151,8 @@ defmodule Uniswap.V4.PlannerTest do
 
       assert actions == <<0x06, 0x0C, 0x0F>>
 
-      assert [{pk, zero_for_one, amount_in, amount_out_min, ""}] =
-               decode(swap, [
-                 {:tuple, [@pool_key_type, :bool, {:uint, 128}, {:uint, 128}, :bytes]}
-               ])
+      assert [{pk, zero_for_one, amount_in, amount_out_min, 0, ""}] =
+               decode(swap, [@swap_single_type])
 
       assert pk == {c0(), c1(), 3000, 60, bin(PoolKey.native_currency())}
       assert zero_for_one == true
@@ -164,10 +180,8 @@ defmodule Uniswap.V4.PlannerTest do
       assert actions == <<0x06, 0x0C, 0x0E>>
 
       # The swap still carries amountOutMinimum, which V4Router enforces itself.
-      assert [{_pk, true, 1_000, 950, ""}] =
-               decode(swap, [
-                 {:tuple, [@pool_key_type, :bool, {:uint, 128}, {:uint, 128}, :bytes]}
-               ])
+      assert [{_pk, true, 1_000, 950, 0, ""}] =
+               decode(swap, [@swap_single_type])
 
       assert [c0(), 1_000] == decode(settle, [:address, {:uint, 256}])
       # amount 0 = ActionConstants.OPEN_DELTA (take the full credit)
@@ -187,10 +201,8 @@ defmodule Uniswap.V4.PlannerTest do
 
       assert actions == <<0x08, 0x0C, 0x0F>>
 
-      assert [{_pk, true, amount_out, amount_in_max, ""}] =
-               decode(swap, [
-                 {:tuple, [@pool_key_type, :bool, {:uint, 128}, {:uint, 128}, :bytes]}
-               ])
+      assert [{_pk, true, amount_out, amount_in_max, 0, ""}] =
+               decode(swap, [@swap_single_type])
 
       assert amount_out == 1_000
       assert amount_in_max == 1_100
@@ -206,10 +218,8 @@ defmodule Uniswap.V4.PlannerTest do
       # SWAP_EXACT_OUT_SINGLE, SETTLE_ALL, TAKE
       assert actions == <<0x08, 0x0C, 0x0E>>
 
-      assert [{_pk, false, 1_000, 1_100, ""}] =
-               decode(swap, [
-                 {:tuple, [@pool_key_type, :bool, {:uint, 128}, {:uint, 128}, :bytes]}
-               ])
+      assert [{_pk, false, 1_000, 1_100, 0, ""}] =
+               decode(swap, [@swap_single_type])
 
       # one_for_zero: input = currency_1, output = currency_0
       assert [c1(), 1_100] == decode(settle, [:address, {:uint, 256}])
@@ -268,6 +278,150 @@ defmodule Uniswap.V4.PlannerTest do
       assert token == bin(PoolKey.native_currency())
       assert recipient == bin("0x0000000000000000000000000000000000000001")
       assert amount_min == 0
+    end
+  end
+
+  # Golden encodings for Universal Router 2.1.2. The expected bytes are built
+  # from the Solidity layouts above, independently of the planner: word by word
+  # where the layout is spelled out, else through ABI.TypeEncoder with the
+  # hand-written types.
+  describe "Universal Router 2.1.2 golden encodings" do
+    test "SWAP_EXACT_IN_SINGLE params, word by word" do
+      {_actions, [swap, _settle, _take]} =
+        Planner.swap_exact_in_single(pool_key(), true, 1_000, 950, min_hop_price_x36: 7)
+
+      expected =
+        Enum.join([
+          # abi.encode(struct): offset of the dynamic tuple
+          word(0x20),
+          # poolKey: currency0, currency1, fee, tickSpacing, hooks
+          address_word(@usdc),
+          address_word(@weth),
+          word(3000),
+          word(60),
+          word(0),
+          # zeroForOne, amountIn, amountOutMinimum, minHopPriceX36
+          word(1),
+          word(1_000),
+          word(950),
+          word(7),
+          # hookData: offset from the tuple start (10 head words), then length 0
+          word(10 * 32),
+          word(0)
+        ])
+
+      assert swap == expected
+    end
+
+    test "SWAP_EXACT_OUT_SINGLE params match the hand-written ExactOutputSingleParams type" do
+      {_actions, [swap, _settle, _take]} =
+        Planner.swap_exact_out_single(pool_key(), false, 1_000, 1_100,
+          min_hop_price_x36: 10 ** 36
+        )
+
+      pk = {c0(), c1(), 3000, 60, bin(PoolKey.native_currency())}
+
+      assert swap ==
+               ABI.TypeEncoder.encode(
+                 [{pk, false, 1_000, 1_100, 10 ** 36, ""}],
+                 [@swap_single_type]
+               )
+    end
+
+    test "min_hop_price_x36 defaults to 0, no limit" do
+      {_actions, [swap, _settle, _take]} = Planner.swap_exact_in_single(pool_key(), true, 1, 0)
+      pk = {c0(), c1(), 3000, 60, bin(PoolKey.native_currency())}
+
+      assert swap == ABI.TypeEncoder.encode([{pk, true, 1, 0, 0, ""}], [@swap_single_type])
+    end
+
+    test "V3_SWAP_EXACT_IN input, word by word" do
+      path = Planner.v3_path([@weth, @usdc], [500])
+
+      {command, input} =
+        Planner.v3_swap_exact_in(path, 10 ** 18, 2_000_000_000,
+          recipient: @recipient,
+          min_hop_prices_x36: [2_000 * 10 ** 24]
+        )
+
+      assert command == 0x00
+
+      expected =
+        Enum.join([
+          # recipient, amountIn, amountOutMin
+          address_word(@recipient),
+          word(10 ** 18),
+          word(2_000_000_000),
+          # path offset (6 head words), payerIsUser, minHopPriceX36 offset
+          word(6 * 32),
+          word(1),
+          word(6 * 32 + 32 + 64),
+          # path: length 43, then 43 bytes padded to 64
+          word(43),
+          bin(@weth) <> <<500::24>> <> bin(@usdc) <> <<0::size(21 * 8)>>,
+          # minHopPriceX36: length 1, then the entry
+          word(1),
+          word(2_000 * 10 ** 24)
+        ])
+
+      assert input == expected
+    end
+
+    test "V3_SWAP_EXACT_OUT input matches the hand-written type, with the defaults" do
+      # Exact output: the path runs from the output token to the input token.
+      path = Planner.v3_path([@usdc, @weth], [3000])
+      {command, input} = Planner.v3_swap_exact_out(path, 1_000_000, 10 ** 15)
+
+      assert command == 0x01
+
+      assert input ==
+               ABI.TypeEncoder.encode(
+                 [bin(@msg_sender), 1_000_000, 10 ** 15, path, true, []],
+                 @v3_swap_types
+               )
+    end
+
+    test "V3 options: payer_is_user false and a per-hop limit per pool" do
+      path = Planner.v3_path([@weth, @usdc, @owner], [500, 100])
+
+      {0x00, input} =
+        Planner.v3_swap_exact_in(path, 5, 1, payer_is_user: false, min_hop_prices_x36: [1, 2])
+
+      assert [recipient, 5, 1, ^path, false, [1, 2]] = decode(input, @v3_swap_types)
+      assert recipient == bin(@msg_sender)
+    end
+  end
+
+  describe "v3_path/2" do
+    test "packs token | fee | token | fee | token" do
+      path = Planner.v3_path([@weth, @usdc, @owner], [500, 100])
+
+      assert path == bin(@weth) <> <<0, 1, 244>> <> bin(@usdc) <> <<0, 0, 100>> <> bin(@owner)
+    end
+
+    test "needs one fee fewer than tokens" do
+      assert_raise FunctionClauseError, fn -> Planner.v3_path([@weth, @usdc], []) end
+    end
+  end
+
+  describe "universal_router_execute_commands/2" do
+    test "packs the command bytes in order, with their inputs" do
+      path = Planner.v3_path([@weth, @usdc], [500])
+      swap_in = Planner.v3_swap_exact_in(path, 10, 9)
+      swap_out = Planner.v3_swap_exact_out(path, 10, 11)
+
+      assert Planner.universal_router_execute_commands([swap_in, swap_out], 99) ==
+               {<<0x00, 0x01>>, [elem(swap_in, 1), elem(swap_out, 1)], 99}
+    end
+
+    test "universal_router_execute/2 is the V4_SWAP command through it" do
+      plan = Planner.swap_exact_in_single(pool_key(), true, 1_000, 950)
+
+      assert Planner.universal_router_execute(plan, 7) ==
+               Planner.universal_router_execute_commands(
+                 [{0x10, Planner.encode_unlock_data(plan)}],
+                 7
+               )
     end
   end
 end

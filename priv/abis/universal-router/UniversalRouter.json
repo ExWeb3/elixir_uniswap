@@ -19,5 +19,32 @@
       { "name": "inputs", "type": "bytes[]" }
     ],
     "outputs": []
+  },
+  {
+    "type": "function",
+    "name": "executeSigned",
+    "stateMutability": "payable",
+    "inputs": [
+      { "name": "commands", "type": "bytes" },
+      { "name": "inputs", "type": "bytes[]" },
+      { "name": "intent", "type": "bytes32" },
+      { "name": "data", "type": "bytes32" },
+      { "name": "verifySender", "type": "bool" },
+      { "name": "nonce", "type": "bytes32" },
+      { "name": "signature", "type": "bytes" },
+      { "name": "deadline", "type": "uint256" }
+    ],
+    "outputs": []
+  },
+  {
+    "type": "function",
+    "name": "signedRouteContext",
+    "stateMutability": "view",
+    "inputs": [],
+    "outputs": [
+      { "name": "signer", "type": "address" },
+      { "name": "intent", "type": "bytes32" },
+      { "name": "data", "type": "bytes32" }
+    ]
   }
 ]

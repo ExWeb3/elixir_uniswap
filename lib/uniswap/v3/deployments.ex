@@ -2,8 +2,9 @@ defmodule Uniswap.V3.Deployments do
   @moduledoc """
   Canonical Uniswap V3 contract deployment addresses, per chain.
 
-  Sourced from Uniswap's official per-chain V3 deployment pages, captured
-  2026-12. The table holds the contracts Uniswap directs integrators to:
+  Sourced from Uniswap's official per-chain V3 deployment pages and its
+  deployments feed, captured 2026-12. The table holds the contracts Uniswap
+  directs integrators to:
 
     * `:factory`: the `UniswapV3Factory`. It creates pools and finds them with
       `getPool(tokenA, tokenB, fee)`. Binding: `Uniswap.Contracts.V3Factory`.
@@ -13,11 +14,13 @@ defmodule Uniswap.V3.Deployments do
     * `:quoter`: `QuoterV2`, for swap quotes under `eth_call`. Binding:
       `Uniswap.Contracts.QuoterV2`.
     * `:universal_router`: the `UniversalRouter`, the swap entry point (its
-      `V3_SWAP_EXACT_IN` / `V3_SWAP_EXACT_OUT` commands). It is Universal Router
-      2.0, the router Uniswap's V3 deployment pages list, at the same address as
-      in `Uniswap.V4.Deployments`. Later versions (2.1.1 onward) live at other
-      addresses and add a per-hop `minHopPriceX36` field to the swap calldata.
-      Binding: `Uniswap.Contracts.V4.UniversalRouter`.
+      `V3_SWAP_EXACT_IN` / `V3_SWAP_EXACT_OUT` commands, built by
+      `Uniswap.V4.Planner.v3_swap_exact_in/4` and `v3_swap_exact_out/4`). It is
+      Universal Router 2.1.2, the version Uniswap directs integrators to, at the
+      same address as in `Uniswap.V4.Deployments`. Its V3 swap inputs end with a
+      per-hop `minHopPriceX36` array; the per-chain V3 pages still list
+      Universal Router 2.0, which decodes a different layout. Binding:
+      `Uniswap.Contracts.V4.UniversalRouter`.
     * `:permit2`: `Permit2`, at the same address on every chain. The Universal
       Router pulls ERC20 tokens through it: a token is approved to Permit2 once,
       and Permit2 then grants the router an allowance. Binding:
@@ -60,7 +63,7 @@ defmodule Uniswap.V3.Deployments do
       factory: @factory,
       position_manager: @position_manager,
       quoter: @quoter,
-      universal_router: "0x66a9893cc07d91d95644aedd05d03f95e1dba8af",
+      universal_router: "0x23617e59a5925b2a4bf75d73ff6711cd0b29de85",
       permit2: @permit2
     },
     # Arbitrum One
@@ -68,7 +71,7 @@ defmodule Uniswap.V3.Deployments do
       factory: @factory,
       position_manager: @position_manager,
       quoter: @quoter,
-      universal_router: "0xa51afafe0263b40edaef0df8781ea9aa03e381a3",
+      universal_router: "0x2d01411773c8c24805306e89a41f7855c3c4fe65",
       permit2: @permit2
     },
     # Base
@@ -76,7 +79,7 @@ defmodule Uniswap.V3.Deployments do
       factory: "0x33128a8fc17869897dce68ed026d694621f6fdfd",
       position_manager: "0x03a520b32c04bf3beef7beb72e919cf822ed34f1",
       quoter: "0x3d4e44eb1374240ce5f1b871ab261cd16335b76a",
-      universal_router: "0x6ff5693b99212da76ad316178a184ab56d299b43",
+      universal_router: "0xd6145b2d3f379919e8cdeda7b97e37c4b2ca9c40",
       permit2: @permit2
     },
     # OP Mainnet
@@ -84,7 +87,7 @@ defmodule Uniswap.V3.Deployments do
       factory: @factory,
       position_manager: @position_manager,
       quoter: @quoter,
-      universal_router: "0x851116d9223fabed8e56c0e6b8ad0c31d98b3507",
+      universal_router: "0xc09255d86db563cbc11c2fcf4a0c512e160111b4",
       permit2: @permit2
     },
     # Polygon
@@ -92,7 +95,7 @@ defmodule Uniswap.V3.Deployments do
       factory: @factory,
       position_manager: @position_manager,
       quoter: @quoter,
-      universal_router: "0x1095692a6237d83c6a72f3f5efedb9a670c49223",
+      universal_router: "0xdc264714f68d84cf29bc605589405e78bdbe7c9f",
       permit2: @permit2
     }
   }

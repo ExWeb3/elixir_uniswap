@@ -11,13 +11,23 @@ defmodule Uniswap.V4.Planner do
   same `abi.encode(actions, params)` blob as the single input to its `V4_SWAP`
   command.
 
-  This module is protocol-pure: every function returns raw
-  `{actions :: binary(), params :: [binary()]}` (or the finished encodings),
-  built only from the action-byte constants in
-  `v4-periphery:src/libraries/Actions.sol` and `ABI.TypeEncoder`. It holds no
-  addresses and performs no RPC — the app supplies the pool key, currencies, and
-  amounts, and turns the returned blobs into contract calls against the per-chain
-  posm / Universal Router.
+  The router inputs follow Universal Router 2.1.2 (universal-router `2.1.2`, which
+  pins v4-periphery `545a5d2`): the V4 swap params and the V3 swap commands
+  (`v3_swap_exact_in/4`, `v3_swap_exact_out/4`) carry per-hop `minHopPriceX36`
+  limits. A hop's price is its output amount times 10^36 divided by its input
+  amount, in raw token units; the swap reverts when a hop's price is below its
+  limit. A limit of `0` (V4 single-hop) or an empty list (V3) checks nothing.
+  Universal Router 2.0 decodes a different layout: do not send these inputs to
+  it.
+
+  This module is protocol-pure: every function returns a raw plan
+  `{actions :: binary(), params :: [binary()]}`, a router command
+  `{command_byte, input}` or a finished encoding, built only from the
+  action-byte and command-byte constants (v4-periphery
+  `src/libraries/Actions.sol`, universal-router `contracts/libraries/Commands.sol`)
+  and `ABI.TypeEncoder`. It holds no addresses and performs no RPC — the caller
+  supplies the pool key, path, currencies and amounts, and turns the returned
+  blobs into contract calls against the per-chain posm / Universal Router.
 
   Addresses are accepted as hex strings (e.g. `"0xA0b8…"`) and abi-encoded as
   20-byte words; `hookData` is always empty (`""`) — this integration targets
@@ -51,12 +61,21 @@ defmodule Uniswap.V4.Planner do
   # ActionConstants.OPEN_DELTA — a `TAKE` amount of 0 takes the full open credit.
   @open_delta 0
 
-  # Universal Router command bytes (universal-router@2.0.0
-  # `contracts/libraries/Commands.sol`, the release deployed as
-  # `UniversalRouterV2`). The router uses the low 6 bits of a command byte for
-  # the command id.
-  @v4_swap_command 0x10
+  # Universal Router command bytes (universal-router 2.1.2
+  # `contracts/libraries/Commands.sol`). The router uses the low 7 bits of a
+  # command byte for the command id; the high bit allows the command to revert.
+  @v3_swap_exact_in_command 0x00
+  @v3_swap_exact_out_command 0x01
   @ur_sweep_command 0x04
+  @v4_swap_command 0x10
+
+  # `minHopPriceX36` values that check nothing: `0` for a V4 single-hop swap,
+  # an empty array for a V3 swap.
+  @no_min_hop_price 0
+  @no_min_hop_prices []
+
+  # A V3 path is `token (20 bytes) | fee (3 bytes) | token | ...`.
+  @v3_fee_bits 24
 
   # Universal Router `Constants.ETH` — the SWEEP token sentinel for native ETH.
   @ur_eth "0x0000000000000000000000000000000000000000"
@@ -69,16 +88,68 @@ defmodule Uniswap.V4.Planner do
   # int24 tickSpacing; IHooks hooks;}` — Currency/IHooks are addresses.
   @pool_key_type {:tuple, [:address, :address, {:uint, 24}, {:int, 24}, :address]}
 
+  # IV4Router `ExactInputSingleParams {PoolKey poolKey; bool zeroForOne;
+  # uint128 amountIn; uint128 amountOutMinimum; uint256 minHopPriceX36;
+  # bytes hookData;}` and `ExactOutputSingleParams`, which has the same shape
+  # (`amountOut`, `amountInMaximum`).
+  @swap_single_params_type {:tuple,
+                            [
+                              @pool_key_type,
+                              :bool,
+                              {:uint, 128},
+                              {:uint, 128},
+                              {:uint, 256},
+                              :bytes
+                            ]}
+
+  # `V3_SWAP_EXACT_IN` / `V3_SWAP_EXACT_OUT` input: `(address recipient,
+  # uint256 amount, uint256 amountLimit, bytes path, bool payerIsUser,
+  # uint256[] minHopPriceX36)`.
+  @v3_swap_input_types [
+    :address,
+    {:uint, 256},
+    {:uint, 256},
+    :bytes,
+    :bool,
+    {:array, {:uint, 256}}
+  ]
+
   @typedoc "A built plan: the packed action bytes and the per-action abi params."
   @type plan :: {actions :: binary(), params :: [binary(), ...]}
+
+  @typedoc "A Universal Router command: its command byte and its abi-encoded input."
+  @type command :: {byte(), binary()}
 
   @typedoc """
   Options for the single-hop swap planners.
 
     * `:recipient` — hex address to pay the swap output to. When omitted, the
       output goes to the transaction's `msg.sender` via `TAKE_ALL`.
+    * `:min_hop_price_x36` — the swap's `minHopPriceX36`: the lowest accepted
+      output amount times 10^36 divided by the input amount, in raw token units.
+      Defaults to `0`, no limit.
   """
-  @type swap_opts :: [recipient: String.t()]
+  @type swap_opts :: [recipient: String.t(), min_hop_price_x36: non_neg_integer()]
+
+  @typedoc """
+  Options for `v3_swap_exact_in/4` and `v3_swap_exact_out/4`.
+
+    * `:recipient` — hex address to pay the output to. Defaults to the
+      `MSG_SENDER` sentinel (`address(1)`), which the router resolves to the
+      transaction's `msg.sender`.
+    * `:payer_is_user` — `true` (the default) pulls the input from `msg.sender`
+      through Permit2; `false` pays it from the router's own balance (after a
+      `WRAP_ETH` or an earlier command).
+    * `:min_hop_prices_x36` — the `minHopPriceX36` array: per pool, in trading
+      order (input to output), the lowest accepted output amount of that hop
+      times 10^36 divided by its input amount. When not empty it must hold one
+      entry per pool on the path. Defaults to `[]`, no limit.
+  """
+  @type v3_swap_opts :: [
+          recipient: String.t(),
+          payer_is_user: boolean(),
+          min_hop_prices_x36: [non_neg_integer()]
+        ]
 
   @typedoc """
   Options for `universal_router_execute/3`.
@@ -249,6 +320,9 @@ defmodule Uniswap.V4.Planner do
       full output to `recipient`. The minimum is still enforced:
       `V4Router._swapExactInputSingle` reverts with `V4TooLittleReceived` when
       the swap yields less than `amount_out_min`.
+
+  `min_hop_price_x36:` sets the swap's price limit; the router reverts with
+  `V4TooLittleReceivedPerHopSingle` below it.
   """
   @spec swap_exact_in_single(
           PoolKey.t(),
@@ -267,10 +341,7 @@ defmodule Uniswap.V4.Planner do
     {input_currency, output_currency} = swap_currencies(pool_key, zero_for_one)
 
     swap_params =
-      encode(
-        [{:tuple, [@pool_key_type, :bool, {:uint, 128}, {:uint, 128}, :bytes]}],
-        [{pool_key_data(pool_key), zero_for_one, amount_in, amount_out_min, @empty_hook_data}]
-      )
+      swap_single_params(pool_key, zero_for_one, amount_in, amount_out_min, opts)
 
     {take_code, take_param} =
       case Keyword.get(opts, :recipient) do
@@ -294,8 +365,11 @@ defmodule Uniswap.V4.Planner do
     * no `:recipient` — `TAKE_ALL(output, amount_out)` pays `msg.sender`;
     * `recipient: address` — `TAKE(output, recipient, amount_out)` pays
       `recipient`. The explicit amount (not `OPEN_DELTA`) keeps the
-      exact-output guarantee: a partial fill leaves an unpaid debt and the
-      unlock reverts, as `TAKE_ALL`'s minimum would.
+      exact-output guarantee, as `TAKE_ALL`'s minimum would; the router itself
+      also reverts with `V4ExactOutputUnfilled` on a partial fill.
+
+  `min_hop_price_x36:` sets the swap's price limit; the router reverts with
+  `V4TooMuchRequestedPerHopSingle` below it.
   """
   @spec swap_exact_out_single(
           PoolKey.t(),
@@ -314,10 +388,7 @@ defmodule Uniswap.V4.Planner do
     {input_currency, output_currency} = swap_currencies(pool_key, zero_for_one)
 
     swap_params =
-      encode(
-        [{:tuple, [@pool_key_type, :bool, {:uint, 128}, {:uint, 128}, :bytes]}],
-        [{pool_key_data(pool_key), zero_for_one, amount_out, amount_in_max, @empty_hook_data}]
-      )
+      swap_single_params(pool_key, zero_for_one, amount_out, amount_in_max, opts)
 
     {take_code, take_param} =
       case Keyword.get(opts, :recipient) do
@@ -327,6 +398,73 @@ defmodule Uniswap.V4.Planner do
 
     {pack([@swap_exact_out_single, @settle_all, take_code]),
      [swap_params, settle_all_params(input_currency, amount_in_max), take_param]}
+  end
+
+  # === V3 swap commands =====================================================
+
+  @doc """
+  Encodes a V3 swap path: `token | fee | token | ... | token`, each token 20
+  bytes and each fee a 3-byte `uint24`.
+
+  `tokens` are hex addresses and `fees` the pool fees between them, so there is
+  one fee fewer than tokens. An exact-input swap takes the path in trading order
+  (input token first); an exact-output swap takes it reversed (output token
+  first), as v3-periphery's routers do.
+
+  ## Examples
+
+      iex> weth = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
+      iex> usdc = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+      iex> path = Uniswap.V4.Planner.v3_path([weth, usdc], [500])
+      iex> byte_size(path)
+      43
+      iex> binary_part(path, 20, 3)
+      <<0, 1, 244>>
+  """
+  @spec v3_path([String.t(), ...], [non_neg_integer()]) :: binary()
+  def v3_path([first | rest] = tokens, fees) when length(tokens) == length(fees) + 1 do
+    rest
+    |> Enum.zip(fees)
+    |> Enum.reduce(addr(first), fn {token, fee}, path ->
+      <<path::binary, fee::size(@v3_fee_bits), addr(token)::binary>>
+    end)
+  end
+
+  @doc """
+  Builds a Universal Router `V3_SWAP_EXACT_IN` (`0x00`) command: swap exactly
+  `amount_in` along `path` (in trading order, see `v3_path/2`), reverting with
+  `V3TooLittleReceived` if the output is below `amount_out_min`.
+
+  The input is `abi.encode(address recipient, uint256 amountIn,
+  uint256 amountOutMin, bytes path, bool payerIsUser,
+  uint256[] minHopPriceX36)`; see `t:v3_swap_opts/0` for the defaults. A hop
+  below its `minHopPriceX36` reverts with `V3TooLittleReceivedPerHop`. Returns a
+  `t:command/0` for `universal_router_execute_commands/2`.
+  """
+  @spec v3_swap_exact_in(binary(), non_neg_integer(), non_neg_integer()) :: {0x00, binary()}
+  @spec v3_swap_exact_in(binary(), non_neg_integer(), non_neg_integer(), v3_swap_opts()) ::
+          {0x00, binary()}
+  def v3_swap_exact_in(path, amount_in, amount_out_min, opts \\ []) do
+    {@v3_swap_exact_in_command, v3_swap_input(path, amount_in, amount_out_min, opts)}
+  end
+
+  @doc """
+  Builds a Universal Router `V3_SWAP_EXACT_OUT` (`0x01`) command: receive
+  exactly `amount_out` along `path`, paying at most `amount_in_max`.
+
+  `path` runs from the output token to the input token (`v3_path/2` over the
+  reversed lists), while `:min_hop_prices_x36` stays in trading order. The input
+  is `abi.encode(address recipient, uint256 amountOut, uint256 amountInMax,
+  bytes path, bool payerIsUser, uint256[] minHopPriceX36)`; see
+  `t:v3_swap_opts/0` for the defaults. A hop below its `minHopPriceX36` reverts
+  with `V3TooMuchRequestedPerHop`. Returns a `t:command/0` for
+  `universal_router_execute_commands/2`.
+  """
+  @spec v3_swap_exact_out(binary(), non_neg_integer(), non_neg_integer()) :: {0x01, binary()}
+  @spec v3_swap_exact_out(binary(), non_neg_integer(), non_neg_integer(), v3_swap_opts()) ::
+          {0x01, binary()}
+  def v3_swap_exact_out(path, amount_out, amount_in_max, opts \\ []) do
+    {@v3_swap_exact_out_command, v3_swap_input(path, amount_out, amount_in_max, opts)}
   end
 
   # === Finishers ============================================================
@@ -382,10 +520,44 @@ defmodule Uniswap.V4.Planner do
         [swap]
       end
 
+    universal_router_execute_commands(commands, deadline)
+  end
+
+  @doc """
+  Builds the Universal Router `execute(commands, inputs, deadline)` arguments for
+  a list of commands (such as `v3_swap_exact_in/4`), run in order:
+  `{packed command bytes, inputs, deadline}`.
+  """
+  @spec universal_router_execute_commands([command(), ...], non_neg_integer()) ::
+          {binary(), [binary(), ...], non_neg_integer()}
+  def universal_router_execute_commands([_ | _] = commands, deadline) do
     {pack(Enum.map(commands, &elem(&1, 0))), Enum.map(commands, &elem(&1, 1)), deadline}
   end
 
   # === Helpers ==============================================================
+
+  defp swap_single_params(pool_key, zero_for_one, amount, amount_limit, opts) do
+    min_hop_price_x36 = Keyword.get(opts, :min_hop_price_x36, @no_min_hop_price)
+
+    encode(
+      [@swap_single_params_type],
+      [
+        {pool_key_data(pool_key), zero_for_one, amount, amount_limit, min_hop_price_x36,
+         @empty_hook_data}
+      ]
+    )
+  end
+
+  defp v3_swap_input(path, amount, amount_limit, opts) do
+    encode(@v3_swap_input_types, [
+      addr(Keyword.get(opts, :recipient, @msg_sender)),
+      amount,
+      amount_limit,
+      path,
+      Keyword.get(opts, :payer_is_user, true),
+      Keyword.get(opts, :min_hop_prices_x36, @no_min_hop_prices)
+    ])
+  end
 
   defp swap_currencies(pool_key, true), do: {pool_key.currency_0, pool_key.currency_1}
   defp swap_currencies(pool_key, false), do: {pool_key.currency_1, pool_key.currency_0}
