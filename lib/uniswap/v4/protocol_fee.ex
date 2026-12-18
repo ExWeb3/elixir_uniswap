@@ -18,6 +18,8 @@ defmodule Uniswap.V4.ProtocolFee do
 
   @max_protocol_fee 1_000
   @pips_denominator 1_000_000
+  # `LPFeeLibrary.MAX_LP_FEE`: 100% in pips.
+  @max_lp_fee 1_000_000
   @fee_mask 0xFFF
   @one_for_zero_shift 12
 
@@ -106,6 +108,61 @@ defmodule Uniswap.V4.ProtocolFee do
     protocol_fee = protocol_fee &&& @fee_mask
     lp_fee = lp_fee &&& 0xFFFFFF
     protocol_fee + lp_fee - div(protocol_fee * lp_fee, @pips_denominator)
+  end
+
+  @doc """
+  The smallest LP fee in pips, `0..1_000_000`, whose total swap fee under
+  `protocol_fee` is `swap_fee`: `calculate_swap_fee/2` inverted, for example
+  to recover a swap's LP fee from the swap fee its `Swap` event emitted.
+
+  `protocol_fee` is the fee of the swap's direction, taken as
+  `calculate_swap_fee/2` takes it: `zero_for_one_fee/1` or
+  `one_for_zero_fee/1` of the packed value.
+
+  The swap fee rises by 0 or 1 pip with each pip of LP fee (a 12-bit protocol
+  fee's share of one more pip is below one pip), from `protocol_fee` at an LP
+  fee of zero to 1,000,000 at an LP fee of 1,000,000. So every swap fee in
+  `protocol_fee..1_000_000` has an exact inverse, and any other swap fee
+  returns `{:error, :no_lp_fee}`, as do arguments that are not non-negative
+  integers. When several LP fees give the same swap fee, the smallest is
+  returned: under a 1,000-pip protocol fee both 2,999 and 3,000 give 3,997.
+  With a zero protocol fee the LP fee is the swap fee.
+
+  ## Examples
+
+      iex> Uniswap.V4.ProtocolFee.lp_fee_for_swap_fee(1_000, 3_997)
+      {:ok, 2_999}
+
+      iex> Uniswap.V4.ProtocolFee.lp_fee_for_swap_fee(0, 3_000)
+      {:ok, 3_000}
+
+      iex> Uniswap.V4.ProtocolFee.lp_fee_for_swap_fee(1_000, 999)
+      {:error, :no_lp_fee}
+  """
+  @spec lp_fee_for_swap_fee(fee(), non_neg_integer()) ::
+          {:ok, 0..1_000_000} | {:error, :no_lp_fee}
+  def lp_fee_for_swap_fee(protocol_fee, swap_fee)
+      when is_integer(protocol_fee) and protocol_fee >= 0 and is_integer(swap_fee) do
+    lp_fee = smallest_lp_fee_reaching(protocol_fee, swap_fee, 0, @max_lp_fee)
+
+    if calculate_swap_fee(protocol_fee, lp_fee) == swap_fee,
+      do: {:ok, lp_fee},
+      else: {:error, :no_lp_fee}
+  end
+
+  def lp_fee_for_swap_fee(_protocol_fee, _swap_fee), do: {:error, :no_lp_fee}
+
+  # The swap fee never falls as the LP fee grows, so a binary search finds the
+  # smallest LP fee in `low..high` whose swap fee reaches `swap_fee` (`high`
+  # when none does).
+  defp smallest_lp_fee_reaching(_protocol_fee, _swap_fee, low, high) when low >= high, do: low
+
+  defp smallest_lp_fee_reaching(protocol_fee, swap_fee, low, high) do
+    middle = div(low + high, 2)
+
+    if calculate_swap_fee(protocol_fee, middle) >= swap_fee,
+      do: smallest_lp_fee_reaching(protocol_fee, swap_fee, low, middle),
+      else: smallest_lp_fee_reaching(protocol_fee, swap_fee, middle + 1, high)
   end
 
   @doc """
