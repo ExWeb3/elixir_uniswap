@@ -6,9 +6,8 @@ defmodule Uniswap.Contracts.V4.StateView do
   exposing pool slot0, fee growth, liquidity, tick, and position data keyed by
   `PoolId`. Multicall-friendly; the primary read path for V4 pools.
 
-  The mainnet address is set as `default_address`; `uni_lp_manager` always passes
-  `to:` explicitly from its per-chain registry, so the default is a convenience
-  only.
+  The mainnet address is set as `default_address`; callers pass the per-chain
+  address as `to:`, so the default is a convenience only.
   """
 
   import Uniswap.Contracts.Utils

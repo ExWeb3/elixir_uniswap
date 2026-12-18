@@ -7,8 +7,8 @@ defmodule Uniswap.Contracts.V4.Quoter do
   `quoteExactInputSingle` / `quoteExactOutputSingle` (and the multi-hop
   variants, unused here). There is no price-limit parameter (unlike V3).
 
-  The mainnet address is set as `default_address`; `uni_lp_manager` always passes
-  `to:` explicitly from its per-chain registry.
+  The mainnet address is set as `default_address`; callers pass the per-chain
+  address as `to:`.
   """
 
   import Uniswap.Contracts.Utils

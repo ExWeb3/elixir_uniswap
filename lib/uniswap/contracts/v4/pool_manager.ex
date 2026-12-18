@@ -6,8 +6,8 @@ defmodule Uniswap.Contracts.V4.PoolManager do
   Bound here primarily for `initialize`, the `Initialize` / `ModifyLiquidity` /
   `Swap` events, and `extsload` (a fallback for the `StateView` lens).
 
-  The mainnet address is set as `default_address`; `uni_lp_manager` always passes
-  `to:` explicitly from its per-chain registry.
+  The mainnet address is set as `default_address`; callers pass the per-chain
+  address as `to:`.
   """
 
   import Uniswap.Contracts.Utils

@@ -1,0 +1,5 @@
+# Clones, build output and generated vectors; generate.sh copies the vectors to ../pool.
+*/lib/
+*/out/
+*/cache/
+*/vectors/
