@@ -58,6 +58,10 @@ defmodule Uniswap.V4.Planner do
   @msg_sender "0x0000000000000000000000000000000000000001"
   @native_currency "0x0000000000000000000000000000000000000000"
 
+  # ActionConstants.ADDRESS_THIS — the sentinel recipient that the Universal
+  # Router's `Dispatcher.map/1` resolves to the router itself.
+  @address_this "0x0000000000000000000000000000000000000002"
+
   # ActionConstants.OPEN_DELTA — a `TAKE` amount of 0 takes the full open credit.
   @open_delta 0
 
@@ -67,6 +71,8 @@ defmodule Uniswap.V4.Planner do
   @v3_swap_exact_in_command 0x00
   @v3_swap_exact_out_command 0x01
   @ur_sweep_command 0x04
+  @wrap_eth_command 0x0B
+  @unwrap_weth_command 0x0C
   @v4_swap_command 0x10
 
   # `minHopPriceX36` values that check nothing: `0` for a V4 single-hop swap,
@@ -139,7 +145,7 @@ defmodule Uniswap.V4.Planner do
       transaction's `msg.sender`.
     * `:payer_is_user` — `true` (the default) pulls the input from `msg.sender`
       through Permit2; `false` pays it from the router's own balance (after a
-      `WRAP_ETH` or an earlier command).
+      `wrap_eth/2` or an earlier command).
     * `:min_hop_prices_x36` — the `minHopPriceX36` array: per pool, in trading
       order (input to output), the lowest accepted output amount of that hop
       times 10^36 divided by its input amount. When not empty it must hold one
@@ -467,6 +473,43 @@ defmodule Uniswap.V4.Planner do
     {@v3_swap_exact_out_command, v3_swap_input(path, amount_out, amount_in_max, opts)}
   end
 
+  @doc """
+  The recipient by which a Universal Router command pays the router itself, so
+  that a later command of the same `execute` can use the money: `address(2)`.
+  """
+  @spec router_recipient() :: String.t()
+  def router_recipient, do: @address_this
+
+  @doc """
+  Builds a Universal Router `WRAP_ETH` (`0x0b`) command: wrap exactly `amount` of
+  the ETH the router holds, the transaction's `msg.value`, and pay the WETH to
+  `recipient`.
+
+  By default that is the router itself (`router_recipient/0`), for a swap with
+  `payer_is_user: false` after it. The router reverts with `InsufficientETH` when
+  it holds less than `amount`. The input is
+  `abi.encode(address recipient, uint256 amount)`.
+  """
+  @spec wrap_eth(non_neg_integer()) :: {0x0B, binary()}
+  @spec wrap_eth(non_neg_integer(), String.t()) :: {0x0B, binary()}
+  def wrap_eth(amount, recipient \\ @address_this),
+    do: {@wrap_eth_command, payment_input(recipient, amount)}
+
+  @doc """
+  Builds a Universal Router `UNWRAP_WETH` (`0x0c`) command: unwrap all the WETH
+  the router holds and pay the ETH to `recipient`, by default the transaction's
+  `msg.sender`.
+
+  The router reverts with `InsufficientETH` when it holds less than
+  `amount_min`. With `amount_min` `0` and no WETH in the router it does nothing,
+  so it also returns what a swap paid by the router left. The input is
+  `abi.encode(address recipient, uint256 amountMin)`.
+  """
+  @spec unwrap_weth(non_neg_integer()) :: {0x0C, binary()}
+  @spec unwrap_weth(non_neg_integer(), String.t()) :: {0x0C, binary()}
+  def unwrap_weth(amount_min, recipient \\ @msg_sender),
+    do: {@unwrap_weth_command, payment_input(recipient, amount_min)}
+
   # === Finishers ============================================================
 
   @doc """
@@ -612,6 +655,10 @@ defmodule Uniswap.V4.Planner do
   defp ur_sweep_input(token, recipient, amount_min) do
     encode([:address, :address, {:uint, 256}], [addr(token), addr(recipient), amount_min])
   end
+
+  # `WRAP_ETH` and `UNWRAP_WETH` input: the recipient, then the amount.
+  defp payment_input(recipient, amount),
+    do: encode([:address, {:uint, 256}], [addr(recipient), amount])
 
   defp pool_key_data(pool_key) do
     {addr(pool_key.currency_0), addr(pool_key.currency_1), pool_key.fee, pool_key.tick_spacing,

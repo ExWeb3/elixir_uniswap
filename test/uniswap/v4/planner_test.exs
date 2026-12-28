@@ -392,6 +392,33 @@ defmodule Uniswap.V4.PlannerTest do
     end
   end
 
+  describe "wrap_eth/2 and unwrap_weth/2" do
+    test "WRAP_ETH: the recipient and the amount, the router by default" do
+      assert Planner.wrap_eth(10 ** 18) == {0x0B, <<2::256>> <> word(10 ** 18)}
+      assert Planner.router_recipient() == "0x" <> String.duplicate("0", 39) <> "2"
+
+      assert Planner.wrap_eth(5, @recipient) == {0x0B, address_word(@recipient) <> word(5)}
+    end
+
+    test "UNWRAP_WETH: the recipient and the least amount, the sender by default" do
+      assert Planner.unwrap_weth(0) == {0x0C, <<1::256>> <> word(0)}
+      assert Planner.unwrap_weth(7, @recipient) == {0x0C, address_word(@recipient) <> word(7)}
+    end
+
+    test "ETH for a token: wrapped, swapped by the router, the rest returned" do
+      path = Planner.v3_path([@weth, @usdc], [500])
+      swap = Planner.v3_swap_exact_in(path, 10, 9, payer_is_user: false)
+
+      assert {<<0x0B, 0x00, 0x0C>>, [wrap, _swap, _rest], 99} =
+               Planner.universal_router_execute_commands(
+                 [Planner.wrap_eth(10), swap, Planner.unwrap_weth(0)],
+                 99
+               )
+
+      assert wrap == <<2::256>> <> word(10)
+    end
+  end
+
   describe "v3_path/2" do
     test "packs token | fee | token | fee | token" do
       path = Planner.v3_path([@weth, @usdc, @owner], [500, 100])
